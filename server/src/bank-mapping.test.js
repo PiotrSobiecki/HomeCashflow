@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  signEbJwt, maskIban, mapBankTransaction, mapSessionAccount,
+  signEbJwt, maskIban, mapBankTransaction, mapSessionAccount, carryOverAccounts,
   categorizeExpense, isOwnTransfer, transactionDisplayName, matchesFixedItem,
 } from './enable-banking.js'
 
@@ -225,5 +225,25 @@ describe('isOwnTransfer', () => {
   it('requires a full (two-word) owner name', () => {
     expect(isOwnTransfer({ creditor: { name: 'Jan' } }, 'Jan')).toBe(false)
     expect(isOwnTransfer({}, null)).toBe(false)
+  })
+})
+
+describe('carryOverAccounts', () => {
+  const acc = (uid, maskedIban, extra = {}) => ({ uid, maskedIban, lastBookedDate: null, ...extra })
+
+  it('matches a reconnected account by masked IBAN when EB issues a new uid', () => {
+    const prev = [acc('old-a', 'PL21…6038', { lastBookedDate: '2026-11-30' }), acc('old-b', 'PL81…2410')]
+    const [a, b, c] = carryOverAccounts(prev, [acc('new-a', 'PL21…6038'), acc('new-b', 'PL81…2410'), acc('new-c', 'PL99…0001')])
+    expect(a).toMatchObject({ uid: 'new-a', refUid: 'old-a', lastBookedDate: '2026-11-30' })
+    expect(b).toMatchObject({ uid: 'new-b', refUid: 'old-b', lastBookedDate: null })
+    expect(c.refUid).toBeUndefined()
+  })
+
+  it('keeps the original ref prefix across several reconnects and none for the same uid', () => {
+    const [chained] = carryOverAccounts([acc('mid', 'PL21…6038', { refUid: 'first' })], [acc('latest', 'PL21…6038')])
+    expect(chained.refUid).toBe('first')
+    const [same] = carryOverAccounts([acc('x', null, { lastBookedDate: '2026-12-01' })], [acc('x', null)])
+    expect(same).toMatchObject({ uid: 'x', lastBookedDate: '2026-12-01' })
+    expect(same.refUid).toBeUndefined()
   })
 })

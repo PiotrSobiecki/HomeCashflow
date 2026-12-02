@@ -176,6 +176,24 @@ export function mapSessionAccount(acc) {
 }
 
 /**
+ * Ponowne połączenie banku: EB nadaje kontom nowe uid w każdej sesji, więc konto
+ * z poprzedniej sesji szukamy po uid, a potem po zamaskowanym IBAN-ie. Przejmujemy
+ * watermark i prefiks bank_txn_ref (refUid), żeby dedup trafiał w już zaimportowane wiersze.
+ */
+export function carryOverAccounts(prevAccounts, accounts) {
+  const prev = Array.isArray(prevAccounts) ? prevAccounts : []
+  for (const a of accounts) {
+    const p = prev.find((x) => x.uid === a.uid)
+      ?? (a.maskedIban ? prev.find((x) => x.maskedIban === a.maskedIban) : undefined)
+    if (!p) continue
+    if (p.lastBookedDate) a.lastBookedDate = p.lastBookedDate
+    const refUid = p.refUid ?? p.uid
+    if (refUid !== a.uid) a.refUid = refUid
+  }
+  return accounts
+}
+
+/**
  * Jedna strona transakcji konta. `continuationKey` → kolejne strony.
  * dateFrom/dateTo: YYYY-MM-DD.
  */
