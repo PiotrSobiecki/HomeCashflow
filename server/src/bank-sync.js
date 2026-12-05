@@ -152,7 +152,7 @@ export async function syncBankConnection(sql, rawKey, env, connection) {
           pages += 1
 
           for (const raw of page.transactions) {
-            const tx = mapBankTransaction(raw, account.uid)
+            const tx = mapBankTransaction(raw, account.refUid ?? account.uid)
             if (!tx) { skipped += 1; continue }
             if (maxBooked == null || tx.txnDate > maxBooked) maxBooked = tx.txnDate
             // Przelew między własnymi kontami — pomijamy PO przesunięciu watermarka.

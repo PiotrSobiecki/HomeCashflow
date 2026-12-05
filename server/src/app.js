@@ -47,7 +47,7 @@ import {
   writeFinanceToRelational,
 } from "./finance-relational.js";
 import { logAction } from "./action-log.js";
-import { startBankAuth, createBankSession, mapSessionAccount } from "./enable-banking.js";
+import { startBankAuth, createBankSession, mapSessionAccount, carryOverAccounts } from "./enable-banking.js";
 import { syncBankConnections } from "./bank-sync.js";
 import { geocodeCity, getOutdoorWeather } from "./weather.js";
 import { thermostatThresholdGap } from "./ac-thermostat.js";
@@ -1888,20 +1888,14 @@ app.get("/api/bank/callback", async (c) => {
     const accounts = session.accounts.map(mapSessionAccount);
 
     // Ponowne połączenie tego samego banku nadpisuje sesję, ale zachowuje
-    // lastBookedDate kont o tym samym uid (żeby nie importować od zera).
+    // watermark i klucz dedupu kont (żeby nie importować od zera).
     const [existing] = await sql`
       SELECT id, accounts FROM bank_connections
       WHERE household_id = ${membership.household_id}
         AND user_id = ${payload.userId} AND aspsp_name = ${aspspName}
     `;
     if (existing) {
-      const prev = new Map(
-        (Array.isArray(existing.accounts) ? existing.accounts : []).map((a) => [a.uid, a]),
-      );
-      for (const a of accounts) {
-        const p = prev.get(a.uid);
-        if (p?.lastBookedDate) a.lastBookedDate = p.lastBookedDate;
-      }
+      carryOverAccounts(existing.accounts, accounts);
       await sql`
         UPDATE bank_connections
         SET session_id_enc = ${sessionIdEnc},
