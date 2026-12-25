@@ -44,8 +44,8 @@
   },
   "devDependencies": {
     "dotenv": "^18.0.10",
-    "vite": "^8.4.4",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2",
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.176.2"
   }
 }
