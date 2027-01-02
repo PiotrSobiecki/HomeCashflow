@@ -9,6 +9,7 @@
  */
 import { encryptField, decryptField } from './finance-crypto.js'
 
+// Rok zapisu starego JSON-a (bez lat), używany tylko przez migrację 002.
 const CURRENT_YEAR = 2026
 const ACTIVITY_LOG_MAX = 150
 
@@ -25,13 +26,16 @@ function pickDate(item, year, month) {
 
 /**
  * Skladowa odpowiedz `finance_data` (taka jaka jest dzis w GET /api/finance) z tabel.
+ * `months` ma tylko indeks miesiaca, wiec bez `year` wpisy z roznych lat trafiaja do jednego kubelka.
  */
-export async function readFinanceFromRelational(sql, householdId, rawKey) {
+export async function readFinanceFromRelational(sql, householdId, rawKey, year = null) {
   const [txns, deleted, savings, categories, goalRows, activity] = await Promise.all([
     sql`SELECT id, kind, name, amount, txn_date, year, month, is_fixed, category, created_by, updated_at, source, exclude_from_analysis, deleted_at
         FROM transactions WHERE household_id = ${householdId}
+          AND (${year}::int IS NULL OR year = ${year}::int)
         ORDER BY year, month, txn_date`,
-    sql`SELECT year, month, kind, name FROM deleted_fixed_items WHERE household_id = ${householdId}`,
+    sql`SELECT year, month, kind, name FROM deleted_fixed_items WHERE household_id = ${householdId}
+          AND (${year}::int IS NULL OR year = ${year}::int)`,
     sql`SELECT id, name, amount, icon, created_by, updated_at FROM savings_accounts WHERE household_id = ${householdId} ORDER BY created_at`,
     sql`SELECT id, name, monthly_limit, created_by, updated_at FROM category_budgets WHERE household_id = ${householdId} ORDER BY created_at`,
     sql`SELECT type, monthly_amount, yearly_amount, target_month FROM savings_goals WHERE household_id = ${householdId}`,

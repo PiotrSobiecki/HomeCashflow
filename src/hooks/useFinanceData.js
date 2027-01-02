@@ -22,7 +22,6 @@ const POLLING_INTERVAL_MS = 30_000;
 
 // Stałe
 const GUEST_STORAGE_KEY = 'homecashflow-guest-data';
-export const CURRENT_YEAR = 2026;
 export const MONTHS = [
   'Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec',
   'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'
@@ -50,8 +49,9 @@ export const DEFAULT_BUDGET_CATEGORIES = [
   'Ubrania i Obuwie', 'Edukacja', 'Inne',
 ];
 
-const createInitialData = () => {
+const createInitialData = (year = new Date().getFullYear()) => {
   const data = {
+    year,
     months: {},
     savingsGoal: { type: 'none', monthlyAmount: 0, yearlyAmount: 0, targetMonth: 11 },
     savingsAccounts: [],
@@ -65,8 +65,8 @@ const createInitialData = () => {
 };
 
 /** Pełna struktura z API / localStorage — pusty {} z Neon po INSERT nie ma `months`. */
-const normalizeFinanceData = (raw) => {
-  const initial = createInitialData();
+const normalizeFinanceData = (raw, year) => {
+  const initial = createInitialData(year);
   if (!raw || typeof raw !== 'object') return initial;
 
   const months = { ...initial.months };
@@ -96,6 +96,7 @@ const normalizeFinanceData = (raw) => {
   const sg = raw.savingsGoal && typeof raw.savingsGoal === 'object' ? raw.savingsGoal : {};
   const rawLog = Array.isArray(raw.activityLog) ? raw.activityLog : [];
   return {
+    year: initial.year,
     months,
     savingsGoal: { ...initial.savingsGoal, ...sg },
     savingsAccounts: Array.isArray(raw.savingsAccounts) ? raw.savingsAccounts : [],
@@ -103,6 +104,30 @@ const normalizeFinanceData = (raw) => {
     activityLog: rawLog.slice(-ACTIVITY_LOG_MAX),
   };
 };
+
+/** Gość ma jeden blob: `months` to rok `year`, pozostałe lata leżą w `archive`. Blob bez `year` jest z 2026. */
+const readGuestData = (year) => {
+  let raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(GUEST_STORAGE_KEY));
+  } catch {
+    // uszkodzony zapis = czysty start
+  }
+  if (!raw) return createInitialData(year);
+  const archive = { ...raw.archive, [raw.year ?? 2026]: raw.months };
+  return { ...normalizeFinanceData({ ...raw, months: archive[year] }, year), archive };
+};
+
+/** Najbliższy miesiąc ze stałymi, licząc wstecz od `from`. */
+const findFixedSource = (months, from) => {
+  for (let m = from; m >= 0; m--) {
+    const md = months[m];
+    if (md && (md.incomes.some(i => i.isFixed) || md.expenses.some(e => e.isFixed))) return md;
+  }
+  return null;
+};
+
+const txnDateYear = (dateStr) => parseInt(dateStr?.slice(0, 4), 10) || null;
 
 const hasPersistedMonthShape = (payload) =>
   payload &&
@@ -129,13 +154,37 @@ export const useFinanceData = () => {
   const repairedFixedDatesRef = useRef(new Set());
   useEffect(() => { savingRef.current = saving; }, [saving]);
 
+  // `loaded` odróżnia pusty rok od nieudanego pobrania — bez tego stałe skopiowałyby się podwójnie
+  const loadYear = useCallback(async (year) => ({
+    ...(isGuest ? readGuestData(year) : normalizeFinanceData((await fetchFinanceData(year))?.data, year)),
+    loaded: true,
+  }), [isGuest]);
+
   // Wspólne pobranie z API (reuse w initial load + polling)
   const refetchFromApi = useCallback(async () => {
-    const response = await fetchFinanceData();
-    const payload = response?.data;
-    const normalized = normalizeFinanceData(payload && typeof payload === 'object' ? payload : null);
-    setData(normalized);
-  }, []);
+    const next = await loadYear(data.year);
+    // Odpowiedź mogła przyjść już po przejściu na inny rok
+    setData(prev => (prev.year === next.year ? next : prev));
+  }, [loadYear, data.year]);
+
+  // Kopiowanie stałych w toku — zmiana roku na nie czeka, żeby powrót nie skopiował ich drugi raz
+  const carryRef = useRef(null);
+
+  /** Miesiąc spoza 0–11 przechodzi na sąsiedni rok. */
+  const selectMonth = async (month) => {
+    if (month >= 0 && month <= 11) {
+      setSelectedMonth(month);
+      return;
+    }
+    try {
+      await carryRef.current;
+      const next = await loadYear(data.year + (month < 0 ? -1 : 1));
+      setData(next);
+      setSelectedMonth(month < 0 ? 11 : 0);
+    } catch (err) {
+      console.error('year change error:', err);
+    }
+  };
 
   // Pobierz dane - z API (Neon) lub localStorage
   useEffect(() => {
@@ -144,22 +193,7 @@ export const useFinanceData = () => {
     const fetchData = async () => {
       setLoading(true);
       try {
-        if (isGuest) {
-          // Tryb gościa - użyj localStorage
-          const saved = localStorage.getItem(GUEST_STORAGE_KEY);
-          if (saved) {
-            try {
-              setData(normalizeFinanceData(JSON.parse(saved)));
-            } catch {
-              setData(createInitialData());
-            }
-          } else {
-            setData(createInitialData());
-          }
-        } else {
-          // Zalogowany użytkownik - użyj backendu opartego o Neon
-          await refetchFromApi();
-        }
+        await refetchFromApi();
       } catch (err) {
         console.error('Error:', err);
       } finally {
@@ -231,10 +265,10 @@ export const useFinanceData = () => {
   }, [user]);
 
   const monthDefaultDate = (monthIdx) =>
-    `${CURRENT_YEAR}-${String(monthIdx + 1).padStart(2, '0')}-01`;
+    `${data.year}-${String(monthIdx + 1).padStart(2, '0')}-01`;
 
   /** Stałe: ten sam dzień miesiąca w roku bieżącym (np. 20.05 → 20.06; 31.01 → 28.02). */
-  const shiftFixedDateToMonth = (sourceDateStr, targetMonthIdx, year = CURRENT_YEAR) => {
+  const shiftFixedDateToMonth = (sourceDateStr, targetMonthIdx, year = data.year) => {
     const m = sourceDateStr?.match(/^(\d{4})-(\d{2})-(\d{2})/);
     const day = m ? Math.max(1, Math.min(31, parseInt(m[3], 10) || 1)) : 1;
     const lastDay = getTotalDaysInMonth(targetMonthIdx, year);
@@ -255,24 +289,29 @@ export const useFinanceData = () => {
   // ============ AUTO-PRZENOSZENIE STAŁYCH ============
   // Przy wejściu w miesiąc, dokopiuj brakujące stałe przychody/wydatki z poprzedniego miesiąca
   useEffect(() => {
-    if (loading) return;
-    if (selectedMonth === 0) return;
+    if (loading || !data.loaded) return;
 
+    const source = findFixedSource(data.months, selectedMonth - 1);
+    if (source) {
+      carryFixedFrom(source);
+      return;
+    }
+
+    // W tym roku nie ma jeszcze stałych — weź je z poprzedniego
+    let cancelled = false;
+    loadYear(data.year - 1)
+      .then(prevYear => {
+        const prevSource = findFixedSource(prevYear.months, 11);
+        if (!cancelled && prevSource) carryFixedFrom(prevSource);
+      })
+      .catch(err => console.error('fixed items from previous year error:', err));
+    return () => { cancelled = true; };
+  }, [selectedMonth, loading, data.year, data.loaded]);
+
+  const carryFixedFrom = (source) => {
     const monthData = data.months[selectedMonth];
     if (!monthData) return;
 
-    // Szukaj najbliższego wcześniejszego miesiąca ze stałymi
-    let sourceMonth = null;
-    for (let m = selectedMonth - 1; m >= 0; m--) {
-      const md = data.months[m];
-      if (md && (md.incomes.some(i => i.isFixed) || md.expenses.some(e => e.isFixed))) {
-        sourceMonth = m;
-        break;
-      }
-    }
-    if (sourceMonth === null) return;
-
-    const source = data.months[sourceMonth];
     const existingIncomeNames = new Set(monthData.incomes.filter(i => i.isFixed).map(i => i.name));
     const existingExpenseNames = new Set(monthData.expenses.filter(e => e.isFixed).map(e => e.name));
     const deletedFixedIncomeNames = new Set(monthData.deletedFixed?.incomes ?? []);
@@ -325,20 +364,19 @@ export const useFinanceData = () => {
     }
 
     // Live mode — per-row POST per kopiowaną stałą (liveCreate wstawia optimistic + utrwala)
-    for (const inc of newFixedIncomes) {
-      liveCreate('income', selectedMonth, { name: inc.name, amount: inc.amount, isFixed: true, date: inc.date, inherited: true });
-    }
-    for (const exp of newFixedExpenses) {
-      liveCreate('expense', selectedMonth, {
+    carryRef.current = Promise.all([
+      ...newFixedIncomes.map(inc =>
+        liveCreate('income', selectedMonth, { name: inc.name, amount: inc.amount, isFixed: true, date: inc.date, inherited: true })),
+      ...newFixedExpenses.map(exp => liveCreate('expense', selectedMonth, {
         name: exp.name,
         inherited: true,
         amount: exp.amount,
         isFixed: true,
         date: exp.date,
         ...(exp.category ? { category: exp.category } : {}),
-      });
-    }
-  }, [selectedMonth, loading]);
+      })),
+    ]);
+  };
 
   // ============ CRUD DLA PRZYCHODÓW ============
   // Live mode (zalogowany, nie gość) → per-row API z optimistic+rollback+conflict.
@@ -378,7 +416,7 @@ export const useFinanceData = () => {
     }));
 
   const insertTxnLocal = (kind, monthIdx, item) =>
-    setData(prev => ({
+    setData(prev => (txnDateYear(item.date) ?? prev.year) !== prev.year ? prev : ({
       ...prev,
       months: {
         ...prev.months,
@@ -405,7 +443,7 @@ export const useFinanceData = () => {
     try {
       const saved = await createTransaction({
         kind, name: fields.name, amount: fields.amount, txnDate,
-        year: parseInt(txnDate.slice(0, 4), 10) || CURRENT_YEAR, month: targetMonth,
+        year: txnDateYear(txnDate) ?? data.year, month: targetMonth,
         isFixed: !!fields.isFixed,
         ...(fields.inherited ? { inherited: true } : {}),
         ...(kind === 'expense' && !fields.isFixed && fields.category ? { category: fields.category } : {}),
@@ -465,10 +503,10 @@ export const useFinanceData = () => {
         category: saved.category ?? null,
         ...(saved.category ? { category: saved.category } : {}),
       };
-      // Zmiana daty na inny miesiąc przenosi wpis między kubełkami (backend
+      // Zmiana daty na inny miesiąc lub rok przenosi wpis między kubełkami (backend
       // przeliczył year/month z txnDate).
       const targetMonth = txnDateMonthIndex(saved.txnDate) ?? monthIdx;
-      if (targetMonth !== monthIdx) {
+      if (targetMonth !== monthIdx || txnDateYear(saved.txnDate) !== data.year) {
         removeTxnLocal(kind, monthIdx, it => it.id === id);
         insertTxnLocal(kind, targetMonth, savedItem);
       } else {
@@ -582,23 +620,17 @@ export const useFinanceData = () => {
   // Stałe skopiowane wcześniej bez poprawnej daty (np. maj w widoku czerwca) — jednorazowa korekta
   useEffect(() => {
     if (loading) return;
-    const repairKey = `${CURRENT_YEAR}-${selectedMonth}`;
+    const repairKey = `${data.year}-${selectedMonth}`;
     if (repairedFixedDatesRef.current.has(repairKey)) return;
 
     const monthData = data.months[selectedMonth];
     if (!monthData) return;
 
-    let sourceMonth = null;
-    for (let m = selectedMonth - 1; m >= 0; m--) {
-      const md = data.months[m];
-      if (md && (md.incomes.some(i => i.isFixed) || md.expenses.some(e => e.isFixed))) {
-        sourceMonth = m;
-        break;
-      }
-    }
-    const source = sourceMonth !== null ? data.months[sourceMonth] : null;
+    const source = findFixedSource(data.months, selectedMonth - 1);
 
     const expectedFixedDate = (item, sourceList) => {
+      // Korekta nigdy nie przenosi wpisu między latami
+      if ((txnDateYear(item.date) ?? data.year) !== data.year) return null;
       const src = sourceList?.find((x) => x.isFixed && x.name === item.name);
       if (src) return shiftFixedDateToMonth(src.date, selectedMonth);
       if (txnDateMonthIndex(item.date) !== selectedMonth) {
@@ -705,18 +737,24 @@ export const useFinanceData = () => {
     };
   }, [selectedMonth, loading, isLive, data.months, updateData]);
 
+  // Gość: wpis trafia do roku i miesiąca swojej daty, także gdy na ekranie jest inny rok
+  const guestAdd = (kind, item) => updateData(prev => {
+    const listKey = kind === 'income' ? 'incomes' : 'expenses';
+    const year = txnDateYear(item.date) ?? prev.year;
+    const bucket = txnDateMonthIndex(item.date) ?? selectedMonth;
+    const months = year === prev.year ? prev.months : normalizeFinanceData({ months: prev.archive?.[year] }, year).months;
+    const nextMonths = { ...months, [bucket]: { ...months[bucket], [listKey]: [...months[bucket][listKey], item] } };
+    return {
+      ...prev,
+      activityLog: appendActivity(prev, { action: 'add', kind, month: bucket, label: item.name, amount: item.amount }),
+      ...(year === prev.year ? { months: nextMonths } : { archive: { ...prev.archive, [year]: nextMonths } }),
+    };
+  });
+
   const addIncome = (name, amount, isFixed = false, date = '') => {
     const amt = parseFloat(amount);
     if (!isLive) {
-      const bucket = txnDateMonthIndex(date) ?? selectedMonth;
-      updateData(prev => ({
-        ...prev,
-        activityLog: appendActivity(prev, { action: 'add', kind: 'income', month: bucket, label: name, amount: amt }),
-        months: { ...prev.months, [bucket]: {
-          ...prev.months[bucket],
-          incomes: [...prev.months[bucket].incomes, { id: Date.now(), name, amount: amt, isFixed, date }],
-        }},
-      }));
+      guestAdd('income', { id: Date.now(), name, amount: amt, isFixed, date });
       return;
     }
     liveCreate('income', selectedMonth, { name, amount: amt, isFixed, date });
@@ -768,15 +806,7 @@ export const useFinanceData = () => {
     if (!isFixed && (!category || !allowedCategories.has(category))) return;
     const storedCategory = isFixed ? null : category;
     if (!isLive) {
-      const bucket = txnDateMonthIndex(date) ?? selectedMonth;
-      updateData(prev => ({
-        ...prev,
-        activityLog: appendActivity(prev, { action: 'add', kind: 'expense', month: bucket, label: name, amount: amt }),
-        months: { ...prev.months, [bucket]: {
-          ...prev.months[bucket],
-          expenses: [...prev.months[bucket].expenses, { id: Date.now(), name, amount: amt, date, isFixed, ...(storedCategory ? { category: storedCategory } : {}) }],
-        }},
-      }));
+      guestAdd('expense', { id: Date.now(), name, amount: amt, date, isFixed, ...(storedCategory ? { category: storedCategory } : {}) });
       return;
     }
     liveCreate('expense', selectedMonth, { name, amount: amt, isFixed, date, category: storedCategory });
@@ -850,7 +880,8 @@ export const useFinanceData = () => {
   };
 
   const clearAllData = () => {
-    const initialData = createInitialData();
+    // Live: PUT nie kasuje wpisów na serwerze, więc do następnego pobrania nie kopiujemy stałych
+    const initialData = { ...createInitialData(data.year), loaded: isGuest };
     const entry = {
       id: `${Date.now()}-clear`,
       at: new Date().toISOString(),
@@ -1074,10 +1105,14 @@ export const useFinanceData = () => {
     [data.categoryBudgets]
   );
 
+  // Rok zamknięty liczymy do grudnia, przyszły od stycznia
+  const thisYear = new Date().getFullYear();
+  const asOfMonth = data.year === thisYear ? getCurrentMonth() : data.year < thisYear ? 11 : 0;
+
   // ============ CEL OSZCZĘDNOŚCIOWY - OBLICZENIA ============
   const savingsGoalData = useMemo(() => {
     const goal = data.savingsGoal;
-    const currentMonth = getCurrentMonth();
+    const currentMonth = asOfMonth;
     
     if (goal.type === 'none') {
       return { type: 'none', targetAmount: 0, monthlyTarget: 0, currentSavings: 0, remaining: 0, progress: 0, onTrack: true, monthsLeft: 0 };
@@ -1114,10 +1149,10 @@ export const useFinanceData = () => {
 
   // ============ GUILT-FREE BURN TRACKER ============
   const guiltFreeBurn = useMemo(() => {
-    const currentMonth = getCurrentMonth();
+    const currentMonth = asOfMonth;
     const daysRemaining = getDaysRemainingInMonth();
     const currentDay = getCurrentDay();
-    const totalDays = getTotalDaysInMonth(currentMonth, CURRENT_YEAR);
+    const totalDays = getTotalDaysInMonth(currentMonth, data.year);
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
@@ -1178,7 +1213,7 @@ export const useFinanceData = () => {
 
   // ============ FINANCIAL RUNWAY ============
   const financialRunway = useMemo(() => {
-    const currentMonth = getCurrentMonth();
+    const currentMonth = asOfMonth;
     let totalSavings = 0, totalExpensesSum = 0, monthsWithExpenses = 0;
 
     for (let i = 0; i <= currentMonth; i++) {
@@ -1197,7 +1232,7 @@ export const useFinanceData = () => {
 
   // ============ FORECAST DATA ============
   const forecastData = useMemo(() => {
-    const currentMonth = getCurrentMonth();
+    const currentMonth = asOfMonth;
     let totalIncomeSum = 0, totalExpensesSum = 0, monthsWithData = 0;
 
     for (let i = 0; i <= currentMonth; i++) {
@@ -1250,14 +1285,14 @@ export const useFinanceData = () => {
   };
 
   return {
-    data, selectedMonth, setSelectedMonth, currentMonthData, totalIncome, totalExpenses, fixedExpenses, variableExpenses, balance,
+    data, year: data.year, selectedMonth, setSelectedMonth: selectMonth, currentMonthData, totalIncome, totalExpenses, fixedExpenses, variableExpenses, balance,
     yearlySummary, monthlySummaries, addIncome, updateIncome, deleteIncome, addExpense, updateExpense, deleteExpense, mergeIntoFixed, clearAllData,
     financialRunway, forecastData, guiltFreeBurn, savingsGoal: data.savingsGoal, savingsGoalData, updateSavingsGoal,
     savingsAccounts: data.savingsAccounts, totalSavingsAccounts, addSavingsAccount, updateSavingsAccount, deleteSavingsAccount,
     categoryBudgets: data.categoryBudgets, categorySpending, totalCategoryLimits,
     addCategoryBudget, updateCategoryBudget, deleteCategoryBudget,
     activityLog, clearActivityLog,
-    MONTHS, MONTHS_SHORT, CURRENT_YEAR, getCurrentMonth, loading, saving,
+    MONTHS, MONTHS_SHORT, getCurrentMonth, loading, saving,
     conflict, clearConflict,
     refetchFromApi,
   };
