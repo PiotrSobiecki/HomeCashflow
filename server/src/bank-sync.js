@@ -88,15 +88,15 @@ async function loadFixedIndex(sql, householdId, rawKey) {
 /**
  * Pozycje stałe obowiązujące w danym miesiącu — jak propagacja na froncie:
  * własne wiersze miesiąca plus te z najbliższego wcześniejszego miesiąca tego
- * roku, których miesiąc nie ma pod tą samą nazwą ani nie usunął
+ * lub poprzedniego roku, których miesiąc nie ma pod tą samą nazwą ani nie usunął
  * (deleted_fixed_items). Cron może importować 1. dnia miesiąca, zanim ktokolwiek
  * otworzy aplikację i propagacja utworzy wiersze — stąd fallback.
  */
 function fixedItemsForMonth(index, year, month) {
   const own = index.byMonth.get(`${year}-${month}`) ?? []
   let inheritedSource = []
-  for (let m = month - 1; m >= 0; m--) {
-    const rows = index.byMonth.get(`${year}-${m}`)
+  for (let i = month - 1; i >= -12; i--) {
+    const rows = index.byMonth.get(i >= 0 ? `${year}-${i}` : `${year - 1}-${i + 12}`)
     if (rows && rows.length) { inheritedSource = rows; break }
   }
   const ownKeys = new Set(own.map((i) => `${i.kind}:${i.name}`))

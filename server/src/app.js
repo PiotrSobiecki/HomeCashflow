@@ -481,6 +481,10 @@ app.get("/api/auth/me", authMiddleware, (c) => {
 
 app.get("/api/finance", authMiddleware, async (c) => {
   const user = c.get("user");
+  const year = c.req.query("year");
+  if (year !== undefined && !/^\d{4}$/.test(year)) {
+    return c.json({ error: "year must be YYYY" }, 400);
+  }
   const sql = getDb(c);
 
   const [membership] = await sql`
@@ -503,6 +507,7 @@ app.get("/api/finance", authMiddleware, async (c) => {
       sql,
       membership.household_id,
       rawKey,
+      year ? Number(year) : null,
     );
     return c.json({ data });
   } catch (err) {

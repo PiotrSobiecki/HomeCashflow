@@ -5,8 +5,8 @@ const API_URL =
 
 export const getApiUrl = () => API_URL;
 
-export const fetchFinanceData = async () => {
-  const response = await fetch(`${API_URL}/api/finance`, {
+export const fetchFinanceData = async (year) => {
+  const response = await fetch(`${API_URL}/api/finance?year=${year}`, {
     method: 'GET',
     credentials: 'include',
     headers: {

@@ -223,6 +223,19 @@ describe('syncBankConnection', () => {
     expect(second.imported).toBe(1)
   })
 
+  it('covers a January bank entry with a fixed item from last December', async () => {
+    const ctx = await createUser()
+    const conn = await createConnection({ householdId: ctx.householdId, userId: ctx.user.id })
+    await insertFixedExpense({ householdId: ctx.householdId, name: 'Google Workspace', amount: 61, month: 11 })
+    vi.mocked(fetchAccountTransactions).mockResolvedValue({
+      transactions: [
+        bookedTx({ booking_date: '2027-01-02', creditor: { name: 'GOOGLE *WORKSPACE' }, transaction_amount: { amount: '61.38', currency: 'PLN' } }),
+      ],
+      continuationKey: null,
+    })
+    expect(await syncBankConnection(sql, rawKey, env, conn)).toEqual({ imported: 0, skipped: 1, failed: 0 })
+  })
+
   it('skips exact-amount entries for a fixed item merged earlier with a bank entry', async () => {
     const ctx = await createUser()
     const conn = await createConnection({ householdId: ctx.householdId, userId: ctx.user.id })

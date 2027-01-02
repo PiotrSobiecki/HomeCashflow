@@ -50,7 +50,7 @@ export const ForecastChart = ({ forecastData, year }) => {
             <YAxis stroke="#64748b" fontSize={12} tickLine={false} axisLine={{ stroke: '#334155' }} tickFormatter={(v) => Math.abs(v) >= 1000 ? `${(v/1000).toFixed(0)}k` : v} domain={[minValue - padding, maxValue + padding]} />
             <Tooltip content={<CustomTooltip />} />
             <ReferenceLine y={0} stroke="#475569" strokeDasharray="3 3" />
-            <ReferenceLine x={todayX} stroke="#6366f1" strokeWidth={2} strokeDasharray="5 5" label={{ value: 'Dziś', position: 'top', fill: '#6366f1', fontSize: 12 }} />
+            {year === new Date().getFullYear() && <ReferenceLine x={todayX} stroke="#6366f1" strokeWidth={2} strokeDasharray="5 5" label={{ value: 'Dziś', position: 'top', fill: '#6366f1', fontSize: 12 }} />}
             <Area type="monotone" dataKey="balance" stroke="none" fill="url(#balanceGradient)" connectNulls={false} />
             <Area type="monotone" dataKey="forecast" stroke="none" fill="url(#forecastGradient)" connectNulls={false} />
             <Line type="monotone" dataKey="balance" stroke="#6366f1" strokeWidth={3} dot={{ fill: '#6366f1', strokeWidth: 2, r: 4 }} activeDot={{ r: 6, stroke: '#6366f1', strokeWidth: 2, fill: '#fff' }} connectNulls={false} />

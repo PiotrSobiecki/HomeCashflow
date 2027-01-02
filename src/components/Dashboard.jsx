@@ -75,7 +75,7 @@ export const Dashboard = () => {
     activityLog,
     clearActivityLog,
     MONTHS,
-    CURRENT_YEAR,
+    year,
     getCurrentMonth,
     loading,
     saving,
@@ -294,10 +294,12 @@ export const Dashboard = () => {
           months={MONTHS}
           canEdit={isGuest || isHouseholdOwner === true}
         />
-        <GuiltFreeBurn
-          guiltFreeBurn={guiltFreeBurn}
-          savingsGoalData={savingsGoalData}
-        />
+        {year === new Date().getFullYear() && (
+          <GuiltFreeBurn
+            guiltFreeBurn={guiltFreeBurn}
+            savingsGoalData={savingsGoalData}
+          />
+        )}
         <SavingsAccounts
           accounts={savingsAccounts}
           totalSavings={totalSavingsAccounts}
@@ -325,13 +327,13 @@ export const Dashboard = () => {
         <ForecastChart
           forecastData={forecastData}
           currentMonth={getCurrentMonth()}
-          year={CURRENT_YEAR}
+          year={year}
         />
         <MonthSelector
           selectedMonth={selectedMonth}
           setSelectedMonth={setSelectedMonth}
           months={MONTHS}
-          year={CURRENT_YEAR}
+          year={year}
         />
         <SummaryCard
           totalIncome={totalIncome}
@@ -368,7 +370,7 @@ export const Dashboard = () => {
         <div className="my-6">
           <MonthlySummaryModal
             embedded
-            monthLabel={`${MONTHS[selectedMonth]} ${CURRENT_YEAR}`}
+            monthLabel={`${MONTHS[selectedMonth]} ${year}`}
             incomes={currentMonthData.incomes}
             expenses={currentMonthData.expenses}
           />
@@ -376,7 +378,7 @@ export const Dashboard = () => {
         <YearlySummary
           yearlySummary={yearlySummary}
           monthlySummaries={monthlySummaries}
-          year={CURRENT_YEAR}
+          year={year}
         />
         <ActivityHistory
           entries={activityLog}
@@ -391,7 +393,7 @@ export const Dashboard = () => {
         />
       </main>
       {/* Footer */}
-      <AppFooter isGuest={isGuest} year={CURRENT_YEAR} />
+      <AppFooter isGuest={isGuest} />
     </div>
   );
 };
